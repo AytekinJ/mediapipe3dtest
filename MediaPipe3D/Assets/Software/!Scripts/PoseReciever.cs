@@ -1,5 +1,5 @@
 using UnityEngine;
-
+using UnityEngine.UI;
 [System.Serializable]
 public class Landmark
 {
@@ -17,6 +17,16 @@ public class PoseData
 
 public class PoseReciever : MonoBehaviour
 {
+    [Header("Performans UI")]
+    public Text debugYaziMetni;
+
+    private int unityKareSayaci = 0;
+    private int mpKareSayaci = 0;
+    private float zamanSayaci = 0f;
+    
+    private float sonUnityFps = 0f;
+    private float sonMpFps = 0f;
+
     [Header("Sol Kol")]
     public Transform solOmuzKuresi;
     public Transform solDirsekKuresi;
@@ -40,10 +50,32 @@ public class PoseReciever : MonoBehaviour
 
     void Start()
     {
-        Application.targetFrameRate = 60;
+        Application.targetFrameRate = -1;
+    }
+
+    void Update()
+    {
+        unityKareSayaci++;
+        zamanSayaci += Time.deltaTime;
+
+        if (zamanSayaci >= 1.0f)
+        {
+            sonUnityFps = unityKareSayaci / zamanSayaci;
+            sonMpFps = mpKareSayaci / zamanSayaci;
+
+            if (debugYaziMetni != null)
+            {
+                debugYaziMetni.text = $"Unity FPS: {sonUnityFps:F0}\n" + $"MediaPipe FPS: {sonMpFps:F0}\n" + $"Left ROM: {solDirsekAcisi:F1}°\n" + $"Right ROM: {sagDirsekAcisi:F1}°";
+            }
+
+            unityKareSayaci = 0;
+            mpKareSayaci = 0;
+            zamanSayaci = 0f;
+        }
     }
     public void ReceivePoseData(string jsonData)
     {
+        mpKareSayaci++;
         PoseData data = JsonUtility.FromJson<PoseData>(jsonData);
 
         if (data != null && data.landmarks != null && data.landmarks.Length >= 17)
@@ -56,16 +88,16 @@ public class PoseReciever : MonoBehaviour
             Vector3 sagDirsekPos = MediapipeToUnity(data.landmarks[14]);
             Vector3 sagBilekPos  = MediapipeToUnity(data.landmarks[16]);
 
-            Vector3 kafaPos      = MediapipeToUnity(data.landmarks[0]);
+            Vector3 kafaPos = MediapipeToUnity(data.landmarks[0]);
 
-            if (solOmuzKuresi != null) solOmuzKuresi.position = solOmuzPos;
-            if (solDirsekKuresi != null) solDirsekKuresi.position = solDirsekPos;
-            if (solBilekKuresi != null) solBilekKuresi.position = solBilekPos;
+            solOmuzKuresi.position = solOmuzPos;
+            solDirsekKuresi.position = solDirsekPos;
+            solBilekKuresi.position = solBilekPos;
 
-            if (sagOmuzKuresi != null) sagOmuzKuresi.position = sagOmuzPos;
-            if (sagDirsekKuresi != null) sagDirsekKuresi.position = sagDirsekPos;
-            if (sagBilekKuresi != null) sagBilekKuresi.position = sagBilekPos;
-            if (kafaKuresi != null) kafaKuresi.position = kafaPos;
+            sagOmuzKuresi.position = sagOmuzPos;
+            sagDirsekKuresi.position = sagDirsekPos;
+            sagBilekKuresi.position = sagBilekPos;
+            kafaKuresi.position = kafaPos;
 
             solDirsekAcisi = Vector3.Angle(solOmuzPos - solDirsekPos, solBilekPos - solDirsekPos);
             sagDirsekAcisi = Vector3.Angle(sagOmuzPos - sagDirsekPos, sagBilekPos - sagDirsekPos);
@@ -95,4 +127,5 @@ public class PoseReciever : MonoBehaviour
             lr.SetPosition(2, p3);
         }
     }
+
 }
