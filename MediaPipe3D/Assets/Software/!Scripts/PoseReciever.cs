@@ -1,19 +1,5 @@
 using UnityEngine;
 using UnityEngine.UI;
-[System.Serializable]
-public class Landmark
-{
-    public float x;
-    public float y;
-    public float z;
-    public float visibility;
-}
-
-[System.Serializable]
-public class PoseData
-{
-    public Landmark[] landmarks; 
-}
 
 public class PoseReciever : MonoBehaviour
 {
@@ -23,7 +9,7 @@ public class PoseReciever : MonoBehaviour
     private int unityKareSayaci = 0;
     private int mpKareSayaci = 0;
     private float zamanSayaci = 0f;
-    
+
     private float sonUnityFps = 0f;
     private float sonMpFps = 0f;
 
@@ -44,13 +30,38 @@ public class PoseReciever : MonoBehaviour
     public LineRenderer solKolCizgisi;
     public LineRenderer sagKolCizgisi;
 
+    private Vector3 hedefKafaPos, hedefSolOmuzPos, hedefSagOmuzPos, hedefSolDirsekPos, hedefSagDirsekPos, hedefSolBilekPos, hedefSagBilekPos;
+
     [Header("debug")]
+    public float lerpHizi = 15f;
     public float solDirsekAcisi;
     public float sagDirsekAcisi;
 
+    [Header("Kararlılık (WebGL / düşük FPS için)")]
+    [Tooltip("Bir karede bir küre en fazla bu kadar birim hareket edebilir. Düşük FPS'te 'ışınlanma' bug'ını önler.")]
+    public float maksimumHareketHizi = 25f; // birim / saniye
+    [Tooltip("Tek bir karede Time.deltaTime bu değerden büyük olamaz (fps çöküşü sırasında dev sıçramaları engeller).")]
+    public float maksimumDeltaTime = 0.05f;
+    [Tooltip("Hedef frame rate. WebGL'de MediaPipe ile aynı thread'i paylaştığı için sınırsız bırakmak genelde zararlı.")]
+    public int hedefKareHizi = 30;
+
+    // İlk MediaPipe verisi gelene kadar hiçbir şeyi hareket ettirme
+    private bool ilkVeriAlindiMi = false;
+
     void Start()
     {
-        Application.targetFrameRate = -1;
+        Application.targetFrameRate = hedefKareHizi;
+
+        // Küreleri, ilk veri gelene kadar oldukları yerde sabit tutmak için
+        // hedef pozisyonları mevcut (Editor'de/Inspector'da ayarlanan) pozisyonlarıyla eşitliyoruz.
+        // Böylece Start()'ta origin'e doğru çekilme olmuyor.
+        hedefKafaPos = kafaKuresi.localPosition;
+        hedefSolOmuzPos = solOmuzKuresi.localPosition;
+        hedefSagOmuzPos = sagOmuzKuresi.localPosition;
+        hedefSolDirsekPos = solDirsekKuresi.localPosition;
+        hedefSagDirsekPos = sagDirsekKuresi.localPosition;
+        hedefSolBilekPos = solBilekKuresi.localPosition;
+        hedefSagBilekPos = sagBilekKuresi.localPosition;
     }
 
     void Update()
@@ -72,48 +83,73 @@ public class PoseReciever : MonoBehaviour
             mpKareSayaci = 0;
             zamanSayaci = 0f;
         }
+
+        // İlk MediaPipe verisi gelmeden hiçbir küreyi hareket ettirme.
+        if (!ilkVeriAlindiMi) return;
+
+        float guvenliDeltaTime = Mathf.Min(Time.deltaTime, maksimumDeltaTime);
+        float adimMesafesi = maksimumHareketHizi * guvenliDeltaTime;
+
+        // Ek olarak Lerp ile yumuşaklık koruyoruz, ama MoveTowards ile "tam hedefe anında zıplama" riskini kırpıyoruz.
+        kafaKuresi.localPosition = YumusakTasi(kafaKuresi.localPosition, hedefKafaPos, guvenliDeltaTime, adimMesafesi);
+        solOmuzKuresi.localPosition = YumusakTasi(solOmuzKuresi.localPosition, hedefSolOmuzPos, guvenliDeltaTime, adimMesafesi);
+        solDirsekKuresi.localPosition = YumusakTasi(solDirsekKuresi.localPosition, hedefSolDirsekPos, guvenliDeltaTime, adimMesafesi);
+        solBilekKuresi.localPosition = YumusakTasi(solBilekKuresi.localPosition, hedefSolBilekPos, guvenliDeltaTime, adimMesafesi);
+
+        sagOmuzKuresi.localPosition = YumusakTasi(sagOmuzKuresi.localPosition, hedefSagOmuzPos, guvenliDeltaTime, adimMesafesi);
+        sagDirsekKuresi.localPosition = YumusakTasi(sagDirsekKuresi.localPosition, hedefSagDirsekPos, guvenliDeltaTime, adimMesafesi);
+        sagBilekKuresi.localPosition = YumusakTasi(sagBilekKuresi.localPosition, hedefSagBilekPos, guvenliDeltaTime, adimMesafesi);
+
+        CizgiyiGuncelle(solKolCizgisi, solOmuzKuresi.localPosition, solDirsekKuresi.localPosition, solBilekKuresi.localPosition);
+        CizgiyiGuncelle(sagKolCizgisi, sagOmuzKuresi.localPosition, sagDirsekKuresi.localPosition, sagBilekKuresi.localPosition);
     }
-    public void ReceivePoseData(string jsonData)
+
+    /// <summary>
+    /// Lerp'in "kırpılmış" hali: yumuşak yaklaşır ama tek karede adimMesafesi'nden fazla gidemez.
+    /// Böylece düşük FPS anında küre eski konumdan yeni konuma ışınlanmak yerine, en azından
+    /// gözle görülür şekilde (birden fazla kare boyunca) hareket eder.
+    /// </summary>
+    private Vector3 YumusakTasi(Vector3 mevcut, Vector3 hedef, float deltaTime, float adimMesafesi)
+    {
+        Vector3 lerpSonucu = Vector3.Lerp(mevcut, hedef, deltaTime * lerpHizi);
+        return Vector3.MoveTowards(mevcut, lerpSonucu, adimMesafesi);
+    }
+
+    public void ReceivePoseData(string rawData)
     {
         mpKareSayaci++;
-        PoseData data = JsonUtility.FromJson<PoseData>(jsonData);
+        ilkVeriAlindiMi = true;
 
-        if (data != null && data.landmarks != null && data.landmarks.Length >= 17)
+        string[] points = rawData.Split('|');
+        if (points.Length >= 7)
         {
-            Vector3 solOmuzPos  = MediapipeToUnity(data.landmarks[11]);
-            Vector3 solDirsekPos = MediapipeToUnity(data.landmarks[13]);
-            Vector3 solBilekPos  = MediapipeToUnity(data.landmarks[15]);
+            hedefKafaPos      = ParseToUnity(points[0]);
+            hedefSolOmuzPos   = ParseToUnity(points[1]);
+            hedefSagOmuzPos   = ParseToUnity(points[2]);
+            hedefSolDirsekPos = ParseToUnity(points[3]);
+            hedefSagDirsekPos = ParseToUnity(points[4]);
+            hedefSolBilekPos  = ParseToUnity(points[5]);
+            hedefSagBilekPos  = ParseToUnity(points[6]);
 
-            Vector3 sagOmuzPos  = MediapipeToUnity(data.landmarks[12]);
-            Vector3 sagDirsekPos = MediapipeToUnity(data.landmarks[14]);
-            Vector3 sagBilekPos  = MediapipeToUnity(data.landmarks[16]);
+            Vector3 solOmuz2D = new Vector3(hedefSolOmuzPos.x, hedefSolOmuzPos.y, 0);
+            Vector3 solDirsek2D = new Vector3(hedefSolDirsekPos.x, hedefSolDirsekPos.y, 0);
+            Vector3 solBilek2D = new Vector3(hedefSolBilekPos.x, hedefSolBilekPos.y, 0);
 
-            Vector3 kafaPos = MediapipeToUnity(data.landmarks[0]);
+            Vector3 sagOmuz2D = new Vector3(hedefSagOmuzPos.x, hedefSagOmuzPos.y, 0);
+            Vector3 sagDirsek2D = new Vector3(hedefSagDirsekPos.x, hedefSagDirsekPos.y, 0);
+            Vector3 sagBilek2D = new Vector3(hedefSagBilekPos.x, hedefSagBilekPos.y, 0);
 
-            solOmuzKuresi.position = solOmuzPos;
-            solDirsekKuresi.position = solDirsekPos;
-            solBilekKuresi.position = solBilekPos;
-
-            sagOmuzKuresi.position = sagOmuzPos;
-            sagDirsekKuresi.position = sagDirsekPos;
-            sagBilekKuresi.position = sagBilekPos;
-            kafaKuresi.position = kafaPos;
-
-            solDirsekAcisi = Vector3.Angle(solOmuzPos - solDirsekPos, solBilekPos - solDirsekPos);
-            sagDirsekAcisi = Vector3.Angle(sagOmuzPos - sagDirsekPos, sagBilekPos - sagDirsekPos);
-
-            CizgiyiGuncelle(solKolCizgisi, solOmuzPos, solDirsekPos, solBilekPos);
-            CizgiyiGuncelle(sagKolCizgisi, sagOmuzPos, sagDirsekPos, sagBilekPos);
-
-            Debug.Log($"Sol ROM: {solDirsekAcisi:F1}° | Sağ ROM: {sagDirsekAcisi:F1}°");
+            solDirsekAcisi = Vector3.Angle(solOmuz2D - solDirsek2D, solBilek2D - solDirsek2D);
+            sagDirsekAcisi = Vector3.Angle(sagOmuz2D - sagDirsek2D, sagBilek2D - sagDirsek2D);
         }
     }
 
-    private Vector3 MediapipeToUnity(Landmark lm)
+    private Vector3 ParseToUnity(string data)
     {
-        float x = (lm.x - 0.5f) * 10f;
-        float y = (lm.y - 0.5f) * -10f;
-        float z = lm.z * -5f;
+        string[] coords = data.Split(',');
+        float x = (float.Parse(coords[0], System.Globalization.CultureInfo.InvariantCulture) - 0.5f) * 10f;
+        float y = (float.Parse(coords[1], System.Globalization.CultureInfo.InvariantCulture) - 0.5f) * -10f;
+        float z = float.Parse(coords[2], System.Globalization.CultureInfo.InvariantCulture) * -1.5f;
         return new Vector3(x, y, z);
     }
 
@@ -127,5 +163,4 @@ public class PoseReciever : MonoBehaviour
             lr.SetPosition(2, p3);
         }
     }
-
 }
